@@ -1,10 +1,17 @@
 import { MenuIcon, SearchIcon, RefreshIcon, UserIcon } from './Icons.jsx';
 
 const VIEW_META = {
-  home: { title: 'Match Centre', subtitle: 'Featured demo broadcast & live feed' },
+  home: { title: 'Match Centre', subtitle: 'Featured Match & Live Ball-by-Ball Coverage' },
   matches: { title: 'All Matches', subtitle: 'Browse fixtures from the Krikbuzz API' },
-  'match-details': { title: 'Live Scorecard', subtitle: 'Ball-by-ball stream & innings breakdown' },
+  'match-details': { title: 'Match Centre', subtitle: 'Scorecard, commentary, predictions & AI' },
   auth: { title: 'Account', subtitle: 'Fan & admin authentication' },
+};
+
+const TAB_SUBTITLES = {
+  scorecard: 'Batting, bowling & fall of wickets',
+  commentary: 'Full ball-by-ball timeline & commentary',
+  predictions: 'Over predictions & fan leaderboard',
+  chat: 'Live fan chat & grounded Ask Match AI',
 };
 
 const WS_LABELS = {
@@ -17,6 +24,7 @@ const WS_LABELS = {
 
 export default function Header({
   activeView,
+  activeTab = null,
   searchQuery,
   onSearchChange,
   wsStatus,
@@ -24,9 +32,14 @@ export default function Header({
   onReconnectWs,
   user,
   onOpenAuth,
-  onOpenMenu,
+  isMenuOpen = false,
+  onToggleMenu,
 }) {
-  const meta = VIEW_META[activeView] || VIEW_META.home;
+  const baseMeta = VIEW_META[activeView] || VIEW_META.home;
+  const meta =
+    activeView === 'match-details' && activeTab && TAB_SUBTITLES[activeTab]
+      ? { ...baseMeta, subtitle: TAB_SUBTITLES[activeTab] }
+      : baseMeta;
   const wsLabel = WS_LABELS[wsStatus] || 'Standby';
   const showReconnect = wsStatus === 'disconnected' || wsStatus === 'reconnecting';
   const initials = user?.name
@@ -43,9 +56,12 @@ export default function Header({
       <div className="topbar-left">
         <button
           type="button"
-          className="icon-btn mobile-only"
-          onClick={onOpenMenu}
-          aria-label="Open navigation menu"
+          className="icon-btn menu-toggle-btn"
+          onClick={onToggleMenu}
+          aria-expanded={isMenuOpen}
+          aria-controls="main-sidebar"
+          aria-label={isMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          title={isMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
         >
           <MenuIcon size={20} />
         </button>

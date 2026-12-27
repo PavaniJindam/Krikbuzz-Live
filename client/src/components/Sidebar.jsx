@@ -1,9 +1,19 @@
-import { BrandLogo, HomeIcon, TrophyIcon, UserIcon, CloseIcon, RadioIcon, InfoIcon } from './Icons.jsx';
+import {
+  BrandLogo,
+  HomeIcon,
+  TrophyIcon,
+  UserIcon,
+  CloseIcon,
+  RadioIcon,
+} from './Icons.jsx';
+import { MATCH_FEATURES } from '../utils/features.js';
 import { getTeamMeta } from '../utils/cricket.js';
 
 export default function Sidebar({
   activeView,
+  activeFeatureId,
   onNavigate,
+  onOpenFeature,
   matches,
   selectedMatchId,
   onSelectMatch,
@@ -21,14 +31,17 @@ export default function Sidebar({
     <>
       {isOpen && <div className="sidebar-backdrop" onClick={onClose} aria-hidden="true" />}
 
-      <aside className={`sidebar ${isOpen ? 'sidebar-open' : ''}`} aria-label="Main navigation">
+      <aside
+        id="main-sidebar"
+        className={`sidebar ${isOpen ? 'sidebar-open' : ''}`}
+        aria-label="Main navigation"
+      >
         <div className="sidebar-brand">
           <button
             type="button"
             className="brand-btn"
             onClick={() => {
               onNavigate('home');
-              onClose();
             }}
           >
             <BrandLogo size={36} />
@@ -41,29 +54,28 @@ export default function Sidebar({
           </button>
           <button
             type="button"
-            className="icon-btn mobile-only"
+            className="icon-btn"
             onClick={onClose}
             aria-label="Close navigation menu"
+            title="Close navigation menu"
           >
             <CloseIcon size={18} />
           </button>
         </div>
 
-        <nav className="sidebar-nav">
+        <nav className="sidebar-nav" aria-label="Primary">
           <span className="sidebar-section-label">Navigation</span>
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive =
-              activeView === item.id ||
-              (activeView === 'match-details' && item.id === 'matches');
+            const isActive = activeView === item.id;
             return (
               <button
                 key={item.id}
                 type="button"
                 className={`nav-item ${isActive ? 'nav-item-active' : ''}`}
+                aria-current={isActive ? 'page' : undefined}
                 onClick={() => {
                   onNavigate(item.id);
-                  onClose();
                 }}
               >
                 <Icon size={18} />
@@ -74,6 +86,41 @@ export default function Sidebar({
               </button>
             );
           })}
+        </nav>
+
+        <nav className="sidebar-feature-nav" aria-label="Match Centre features">
+          <span className="sidebar-section-label">Match Centre</span>
+          <div className="sidebar-feature-list">
+            {MATCH_FEATURES.map((feature) => {
+              const Icon = feature.icon;
+              const isActive =
+                activeView === 'match-details' && activeFeatureId === feature.id;
+              return (
+                <button
+                  key={feature.id}
+                  type="button"
+                  className={`nav-item nav-feature-item ${
+                    isActive ? 'nav-item-active' : ''
+                  }`}
+                  aria-current={isActive ? 'page' : undefined}
+                  onClick={() => {
+                    onOpenFeature?.(feature);
+                  }}
+                >
+                  <span
+                    className="nav-feature-icon"
+                    style={{
+                      color: feature.accent,
+                      background: feature.accentBg,
+                    }}
+                  >
+                    <Icon size={15} />
+                  </span>
+                  <span>{feature.label}</span>
+                </button>
+              );
+            })}
+          </div>
         </nav>
 
         {matches.length > 0 && (
@@ -94,7 +141,6 @@ export default function Sidebar({
                     className={`quick-match-item ${isSelected ? 'quick-match-active' : ''}`}
                     onClick={() => {
                       onSelectMatch(match.id);
-                      onClose();
                     }}
                   >
                     <div className="quick-match-top">
@@ -114,19 +160,6 @@ export default function Sidebar({
             </div>
           </div>
         )}
-
-        <div className="sidebar-footer">
-          <div className="demo-notice-card">
-            <div className="demo-notice-head">
-              <InfoIcon size={14} />
-              <span>Demo Broadcast Mode</span>
-            </div>
-            <p>
-              Scores shown here come from the backend demo dataset and simulator, not an actual
-              live cricket match.
-            </p>
-          </div>
-        </div>
       </aside>
     </>
   );

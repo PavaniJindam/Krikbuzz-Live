@@ -1,3 +1,7 @@
+export function formatMatchTitle(title = '') {
+  return String(title).replace(/\s*\(demo\)\s*$/i, '').trim();
+}
+
 export function formatOvers(legalBalls) {
   const safe = Math.max(0, Number(legalBalls) || 0);
   return `${Math.floor(safe / 6)}.${safe % 6}`;

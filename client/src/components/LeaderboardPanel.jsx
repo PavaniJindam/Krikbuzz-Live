@@ -1,7 +1,6 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
-import { RefreshIcon } from './Icons.jsx';
 
 export default function LeaderboardPanel({ matchId, refreshKey = 0 }) {
   const { user } = useAuth();
@@ -9,21 +8,6 @@ export default function LeaderboardPanel({ matchId, refreshKey = 0 }) {
   const [completedOversCount, setCompletedOversCount] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-
-  const fetchLeaderboard = useCallback(async () => {
-    if (!matchId) return;
-    setLoading(true);
-    try {
-      const data = await api.getLeaderboard(matchId);
-      setEntries(Array.isArray(data?.leaderboard) ? data.leaderboard : []);
-      setCompletedOversCount(Number(data?.completedOversCount) || 0);
-      setError('');
-    } catch (err) {
-      setError(err.message || 'Failed to load leaderboard.');
-    } finally {
-      setLoading(false);
-    }
-  }, [matchId]);
 
   useEffect(() => {
     let active = true;
@@ -58,16 +42,6 @@ export default function LeaderboardPanel({ matchId, refreshKey = 0 }) {
           <span className="eyebrow">Rankings · {completedOversCount} Overs Scored</span>
           <h2>Match Leaderboard</h2>
         </div>
-        <button
-          type="button"
-          className="btn-secondary"
-          onClick={fetchLeaderboard}
-          disabled={loading}
-          aria-label="Refresh leaderboard"
-        >
-          <RefreshIcon size={14} />
-          <span>Refresh</span>
-        </button>
       </div>
 
       {loading && entries.length === 0 ? (

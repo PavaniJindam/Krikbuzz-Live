@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildInningsScorecard,
   formatOvers,
@@ -12,7 +12,13 @@ import PredictionsPanel from './PredictionsPanel.jsx';
 import LeaderboardPanel from './LeaderboardPanel.jsx';
 import LiveChatPanel from './LiveChatPanel.jsx';
 import AskTheMatchPanel from './AskTheMatchPanel.jsx';
-import { ArrowLeftIcon } from './Icons.jsx';
+import {
+  ActivityIcon,
+  ArrowLeftIcon,
+  ScorecardIcon,
+  SparklesIcon,
+  TrophyIcon,
+} from './Icons.jsx';
 
 function InningsCard({ scorecard, teamName, inningsNumber }) {
   const team = getTeamMeta(teamName);
@@ -140,14 +146,58 @@ function InningsCard({ scorecard, teamName, inningsNumber }) {
 export default function MatchDetails({
   match,
   balls,
+  activeTab: controlledTab,
+  onTabChange,
+  focusTarget = null,
+  onFocusHandled,
   highlightedSeq = null,
   liveChatMessages = [],
   onChatSent,
   onBack,
   onOpenAuth,
 }) {
-  const [activeTab, setActiveTab] = useState('scorecard'); // scorecard | commentary | predictions | chat
+  const [internalTab, setInternalTab] = useState('scorecard'); // scorecard | commentary | predictions | chat
   const [leaderboardRefreshKey, setLeaderboardRefreshKey] = useState(0);
+
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (nextTab) => {
+    if (onTabChange) {
+      onTabChange(nextTab);
+    } else {
+      setInternalTab(nextTab);
+    }
+  };
+
+  const tabsRef = useRef(null);
+  const predictionsRef = useRef(null);
+  const leaderboardRef = useRef(null);
+  const chatRef = useRef(null);
+  const askAiRef = useRef(null);
+
+  useEffect(() => {
+    if (!focusTarget?.section) return;
+
+    const targetMap = {
+      scorecard: tabsRef.current,
+      commentary: tabsRef.current,
+      predictions: predictionsRef.current || tabsRef.current,
+      leaderboard: leaderboardRef.current || tabsRef.current,
+      chat: chatRef.current || tabsRef.current,
+      'ask-ai': askAiRef.current || tabsRef.current,
+    };
+
+    const el = targetMap[focusTarget.section];
+    if (el && typeof el.scrollIntoView === 'function') {
+      const raf = window.requestAnimationFrame(() => {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        onFocusHandled?.();
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }
+
+    onFocusHandled?.();
+    return undefined;
+  }, [focusTarget, activeTab, onFocusHandled]);
 
   const firstInningsTeam = match.innings === 1 ? match.batting_team : match.bowling_team;
   const secondInningsTeam = match.innings === 2 ? match.batting_team : match.bowling_team;
@@ -159,7 +209,7 @@ export default function MatchDetails({
     <div className="match-details-page">
       <button type="button" className="back-button" onClick={onBack}>
         <ArrowLeftIcon size={15} />
-        <span>Back to Match Centre</span>
+        <span>Back to Home</span>
       </button>
 
       <FeaturedScoreboard
@@ -169,7 +219,12 @@ export default function MatchDetails({
         compact
       />
 
-      <div className="details-tabs" role="tablist" aria-label="Match detail sections">
+      <div
+        ref={tabsRef}
+        className="details-tabs feature-anchor"
+        role="tablist"
+        aria-label="Match Centre sections"
+      >
         <button
           type="button"
           role="tab"
@@ -177,7 +232,10 @@ export default function MatchDetails({
           className={`details-tab ${activeTab === 'scorecard' ? 'details-tab-active' : ''}`}
           onClick={() => setActiveTab('scorecard')}
         >
-          Scorecard
+          <span className="details-tab-row">
+            <span className="details-tab-icon"><ScorecardIcon size={16} /></span>
+            <span>Scorecard</span>
+          </span>
         </button>
         <button
           type="button"
@@ -186,7 +244,11 @@ export default function MatchDetails({
           className={`details-tab ${activeTab === 'commentary' ? 'details-tab-active' : ''}`}
           onClick={() => setActiveTab('commentary')}
         >
-          Ball-by-Ball ({balls.length})
+          <span className="details-tab-row">
+            <span className="details-tab-icon"><ActivityIcon size={16} /></span>
+            <span>Ball-by-Ball</span>
+            <span className="details-tab-count tabular">{balls.length}</span>
+          </span>
         </button>
         <button
           type="button"
@@ -195,7 +257,10 @@ export default function MatchDetails({
           className={`details-tab ${activeTab === 'predictions' ? 'details-tab-active' : ''}`}
           onClick={() => setActiveTab('predictions')}
         >
-          Predictions &amp; Leaderboard
+          <span className="details-tab-row">
+            <span className="details-tab-icon"><TrophyIcon size={16} /></span>
+            <span>Predictions &amp; Leaderboard</span>
+          </span>
         </button>
         <button
           type="button"
@@ -204,7 +269,10 @@ export default function MatchDetails({
           className={`details-tab ${activeTab === 'chat' ? 'details-tab-active' : ''}`}
           onClick={() => setActiveTab('chat')}
         >
-          Live Chat &amp; Ask AI
+          <span className="details-tab-row">
+            <span className="details-tab-icon"><SparklesIcon size={16} /></span>
+            <span>Live Chat &amp; Ask AI</span>
+          </span>
         </button>
       </div>
 
@@ -217,7 +285,7 @@ export default function MatchDetails({
                 <h4>Scorecard awaiting first delivery</h4>
                 <p>
                   Batting and bowling figures will populate automatically as deliveries arrive from
-                  the backend demo simulator.
+                  the live match feed.
                 </p>
               </div>
             </section>
@@ -232,29 +300,37 @@ export default function MatchDetails({
         </>
       ) : activeTab === 'predictions' ? (
         <div className="predictions-grid">
-          <PredictionsPanel
-            match={match}
-            balls={balls}
-            onOpenAuth={onOpenAuth}
-            onPredictionSubmitted={() => setLeaderboardRefreshKey((prev) => prev + 1)}
-          />
-          <LeaderboardPanel
-            matchId={match.id}
-            refreshKey={leaderboardRefreshKey + Math.floor((match.legal_balls || 0) / 6)}
-          />
+          <div ref={predictionsRef} className="feature-anchor">
+            <PredictionsPanel
+              match={match}
+              balls={balls}
+              onOpenAuth={onOpenAuth}
+              onPredictionSubmitted={() => setLeaderboardRefreshKey((prev) => prev + 1)}
+            />
+          </div>
+          <div ref={leaderboardRef} className="feature-anchor">
+            <LeaderboardPanel
+              matchId={match.id}
+              refreshKey={leaderboardRefreshKey + Math.floor((match.legal_balls || 0) / 6)}
+            />
+          </div>
         </div>
       ) : activeTab === 'chat' ? (
         <div className="chat-ask-grid">
-          <LiveChatPanel
-            matchId={match.id}
-            liveMessages={liveChatMessages}
-            onChatSent={onChatSent}
-            onOpenAuth={onOpenAuth}
-          />
-          <AskTheMatchPanel
-            match={match}
-            onOpenAuth={onOpenAuth}
-          />
+          <div ref={chatRef} className="feature-anchor">
+            <LiveChatPanel
+              matchId={match.id}
+              liveMessages={liveChatMessages}
+              onChatSent={onChatSent}
+              onOpenAuth={onOpenAuth}
+            />
+          </div>
+          <div ref={askAiRef} className="feature-anchor">
+            <AskTheMatchPanel
+              match={match}
+              onOpenAuth={onOpenAuth}
+            />
+          </div>
         </div>
       ) : (
         <section className="content-panel">
@@ -263,7 +339,7 @@ export default function MatchDetails({
               <span className="eyebrow">Delivery History</span>
               <h2>Full ball-by-ball timeline</h2>
             </div>
-            <span className="demo-label">Demo Data</span>
+            <span className="demo-label">Simulated match data</span>
           </div>
           <BallFeed balls={balls} limit={0} highlightedSeq={highlightedSeq} />
         </section>

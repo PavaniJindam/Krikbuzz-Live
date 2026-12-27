@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { api } from '../api/client.js';
 import { useAuth } from '../context/AuthContext.jsx';
 
@@ -38,9 +38,10 @@ export default function AskTheMatchPanel({ match, onOpenAuth }) {
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const submittingRef = useRef(false);
 
   async function submitQuestion(rawText) {
-    if (loading) return;
+    if (loading || submittingRef.current) return;
     setError(null);
 
     if (!isAuthenticated || !token) {
@@ -62,6 +63,8 @@ export default function AskTheMatchPanel({ match, onOpenAuth }) {
       return;
     }
 
+    submittingRef.current = true;
+    setQuestion('');
     setLoading(true);
     try {
       const data = await api.askMatch(match.id, { question: trimmed }, token);
@@ -76,6 +79,7 @@ export default function AskTheMatchPanel({ match, onOpenAuth }) {
     } catch (err) {
       setError(classifyAskError(err));
     } finally {
+      submittingRef.current = false;
       setLoading(false);
     }
   }
@@ -153,7 +157,6 @@ export default function AskTheMatchPanel({ match, onOpenAuth }) {
                 className="suggestion-chip"
                 disabled={loading}
                 onClick={() => {
-                  setQuestion(item);
                   submitQuestion(item);
                 }}
               >
@@ -170,13 +173,13 @@ export default function AskTheMatchPanel({ match, onOpenAuth }) {
           )}
 
           {loading && (
-            <div className="ask-loading-card">
+            <div className="ask-loading-card" aria-busy="true">
               <div className="skeleton-box" style={{ height: 18, width: '55%', marginBottom: 8 }} />
               <div className="skeleton-box" style={{ height: 14, width: '90%' }} />
             </div>
           )}
 
-          {!loading && result && (
+          {result && (
             <article
               className={`ask-answer-card ${isUnavailable ? 'ask-answer-unavailable' : ''}`}
               aria-live="polite"

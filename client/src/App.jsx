@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api/client.js';
 import { AuthProvider, useAuth } from './context/AuthContext.jsx';
 import { useMatchSocket } from './hooks/useMatchSocket.js';
-import { getMatchHeadline, getTeamMeta } from './utils/cricket.js';
+import { formatMatchTitle, getMatchHeadline, getTeamMeta } from './utils/cricket.js';
+import { DEFAULT_FEATURE_FOR_TAB, MATCH_FEATURES } from './utils/features.js';
 import Sidebar from './components/Sidebar.jsx';
 import Header from './components/Header.jsx';
 import FeaturedScoreboard from './components/FeaturedScoreboard.jsx';
 import BallFeed from './components/BallFeed.jsx';
 import MatchDetails from './components/MatchDetails.jsx';
+import OpeningIntro from './components/OpeningIntro.jsx';
 import {
   ArrowRightIcon,
   BrandLogo,
@@ -44,12 +46,12 @@ function MatchCard({ match, isSelected, onSelect }) {
       <div className="match-card-top">
         <span className={`status-pill status-pill-${match.status}`}>
           {match.status === 'live' && <span className="pulse-dot" />}
-          {match.status === 'live' ? 'Live Demo' : match.status === 'completed' ? 'Final' : 'Upcoming'}
+          {match.status === 'live' ? 'Live' : match.status === 'completed' ? 'Final' : 'Upcoming'}
         </span>
-        <span className="match-card-format tabular">T{match.overs_limit} · Demo</span>
+        <span className="match-card-format tabular">T{match.overs_limit} Match</span>
       </div>
 
-      <h3 className="match-card-title">{match.title}</h3>
+      <h3 className="match-card-title">{formatMatchTitle(match.title)}</h3>
 
       <div className="match-card-teams">
         <div className="match-card-team-row">
@@ -278,11 +280,16 @@ function Dashboard() {
   const [match, setMatch] = useState(null);
   const [balls, setBalls] = useState([]);
   const [activeView, setActiveView] = useState('home');
+  const [activeMatchTab, setActiveMatchTab] = useState('scorecard');
+  const [activeFeatureId, setActiveFeatureId] = useState('scorecard');
+  const [featureFocusTarget, setFeatureFocusTarget] = useState(null);
+  const [featureNotice, setFeatureNotice] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [highlightedSeq, setHighlightedSeq] = useState(null);
   const [liveChatMessages, setLiveChatMessages] = useState([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -403,19 +410,90 @@ function Dashboard() {
       const matchesStatus = statusFilter === 'all' || item.status === statusFilter;
       if (!matchesStatus) return false;
       if (!query) return true;
-      return `${item.title} ${item.team_a} ${item.team_b}`.toLowerCase().includes(query);
+      return `${formatMatchTitle(item.title)} ${item.team_a} ${item.team_b}`
+        .toLowerCase()
+        .includes(query);
     });
   }, [matches, searchQuery, statusFilter]);
 
+  useEffect(() => {
+    const handleKeyDown = (event) => {
+      if (event.key === 'Escape' && menuOpen) {
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [menuOpen]);
+
+  const isMobileViewport = () => window.matchMedia('(max-width: 920px)').matches;
+
+  const handleToggleMenu = () => {
+    if (isMobileViewport()) {
+      setMenuOpen((prev) => !prev);
+    } else {
+      setDesktopSidebarOpen((prev) => !prev);
+    }
+  };
+
+  const handleCloseMenu = () => {
+    if (isMobileViewport()) {
+      setMenuOpen(false);
+    } else {
+      setDesktopSidebarOpen(false);
+    }
+  };
+
   const handleNavigate = (view) => {
     setActiveView(view);
-    setMenuOpen(false);
+    if (view !== 'matches') {
+      setFeatureNotice('');
+    }
+    if (isMobileViewport()) {
+      setMenuOpen(false);
+    }
   };
+
+  const handleOpenFeature = useCallback(
+    (feature) => {
+      if (!selectedMatchId || !match) {
+        setFeatureNotice(`Select an available match first to open ${feature.label}.`);
+        setActiveView('matches');
+        if (window.matchMedia('(max-width: 920px)').matches) {
+          setMenuOpen(false);
+        }
+        return;
+      }
+
+      setFeatureNotice('');
+      setActiveMatchTab(feature.tab);
+      setActiveFeatureId(feature.id);
+      setFeatureFocusTarget({ section: feature.scrollTarget, nonce: Date.now() });
+      setActiveView('match-details');
+      if (window.matchMedia('(max-width: 920px)').matches) {
+        setMenuOpen(false);
+      }
+    },
+    [selectedMatchId, match]
+  );
+
+  const handleMatchTabChange = useCallback((nextTab) => {
+    setActiveMatchTab(nextTab);
+    setActiveFeatureId(DEFAULT_FEATURE_FOR_TAB[nextTab] || 'scorecard');
+    setFeatureFocusTarget(null);
+  }, []);
+
+  const handleFocusHandled = useCallback(() => {
+    setFeatureFocusTarget(null);
+  }, []);
 
   const handleSelectMatch = (id) => {
     setSelectedMatchId(id);
+    setFeatureNotice('');
     setActiveView('match-details');
-    setMenuOpen(false);
+    if (isMobileViewport()) {
+      setMenuOpen(false);
+    }
   };
 
   const handleRefresh = useCallback(async () => {
@@ -474,21 +552,24 @@ function Dashboard() {
   }, [selectedMatchId]);
 
   return (
-    <div className="app-shell">
+    <div className={`app-shell ${desktopSidebarOpen ? '' : 'desktop-sidebar-collapsed'}`}>
       <Sidebar
         activeView={activeView}
+        activeFeatureId={activeFeatureId}
         onNavigate={handleNavigate}
+        onOpenFeature={handleOpenFeature}
         matches={matches}
         selectedMatchId={selectedMatchId}
         onSelectMatch={handleSelectMatch}
         isOpen={menuOpen}
-        onClose={() => setMenuOpen(false)}
+        onClose={handleCloseMenu}
         user={user}
       />
 
       <main className="main-content">
         <Header
           activeView={activeView}
+          activeTab={activeMatchTab}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           wsStatus={socket.status}
@@ -496,7 +577,8 @@ function Dashboard() {
           onReconnectWs={socket.reconnectNow}
           user={user}
           onOpenAuth={() => setActiveView('auth')}
-          onOpenMenu={() => setMenuOpen(true)}
+          isMenuOpen={menuOpen || desktopSidebarOpen}
+          onToggleMenu={handleToggleMenu}
         />
 
         <div className="page-content">
@@ -524,6 +606,10 @@ function Dashboard() {
             <MatchDetails
               match={match}
               balls={balls}
+              activeTab={activeMatchTab}
+              onTabChange={handleMatchTabChange}
+              focusTarget={featureFocusTarget}
+              onFocusHandled={handleFocusHandled}
               highlightedSeq={highlightedSeq}
               liveChatMessages={liveChatMessages}
               onChatSent={appendChatMessage}
@@ -544,7 +630,7 @@ function Dashboard() {
                 <div>
                   <span className="eyebrow">Fixtures</span>
                   <h2>All Matches</h2>
-                  <p>Browse live, upcoming, and completed demo fixtures from the API.</p>
+                  <p>Browse live, upcoming, and completed match fixtures.</p>
                 </div>
                 <button
                   type="button"
@@ -559,6 +645,14 @@ function Dashboard() {
                   <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
                 </button>
               </section>
+
+              {featureNotice && (
+                <div className="feature-guidance-banner" role="status">
+                  <span>
+                    <strong>Select a match:</strong> {featureNotice}
+                  </span>
+                </div>
+              )}
 
               <div className="filter-pills" role="group" aria-label="Filter matches by status">
                 {['all', 'live', 'upcoming', 'completed'].map((status) => (
@@ -603,22 +697,10 @@ function Dashboard() {
             <>
               <section className="welcome-row">
                 <div>
-                  <span className="eyebrow">Krikbuzz Live · Demo Broadcast</span>
+                  <span className="eyebrow">Krikbuzz Live · Live Broadcast</span>
                   <h2>Cricket, ball by ball.</h2>
-                  <p>Follow every delivery as the featured demo match unfolds in real time.</p>
+                  <p>Follow every delivery as the featured match unfolds in real time.</p>
                 </div>
-                <button
-                  type="button"
-                  className="refresh-button"
-                  onClick={handleRefresh}
-                  disabled={refreshing}
-                  aria-busy={refreshing}
-                >
-                  <span className={refreshing ? 'icon-spin' : ''}>
-                    <RefreshIcon size={15} />
-                  </span>
-                  <span>{refreshing ? 'Refreshing...' : 'Refresh scores'}</span>
-                </button>
               </section>
 
               {loading ? (
@@ -632,17 +714,87 @@ function Dashboard() {
                     <FeaturedScoreboard
                       match={match}
                       balls={balls}
-                      onOpenDetails={() => setActiveView('match-details')}
+                      onOpenDetails={() =>
+                        handleOpenFeature(MATCH_FEATURES[0])
+                      }
                     />
                   ) : (
                     <section className="content-panel">
                       <div className="empty-panel">
                         <div className="empty-ball-icon" aria-hidden="true">KB</div>
                         <h4>No matches available yet</h4>
-                        <p>Start the backend and seed a demo match to populate the Match Centre.</p>
+                        <p>Matches will appear here once fixtures are available in the Match Centre.</p>
                       </div>
                     </section>
                   )}
+
+                  <section
+                    className="explore-features-section"
+                    aria-labelledby="explore-features-heading"
+                  >
+                    <div className="explore-features-header">
+                      <div>
+                        <span className="eyebrow">Quick Access</span>
+                        <h2 id="explore-features-heading">Explore Match Features</h2>
+                        <p>
+                          {match
+                            ? `Jump directly into live tools for ${formatMatchTitle(match.title)}.`
+                            : 'Select an available match first to launch live match features.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {!match && (
+                      <div className="feature-guidance-banner" role="status">
+                        <span>
+                          <strong>No match selected:</strong> Pick an available match from Fixtures
+                          before opening these features.
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => handleNavigate('matches')}
+                        >
+                          Browse Matches
+                        </button>
+                      </div>
+                    )}
+
+                    <div className="feature-grid">
+                      {MATCH_FEATURES.map((feature) => {
+                        const Icon = feature.icon;
+                        const isActive =
+                          activeView === 'match-details' && activeFeatureId === feature.id;
+                        return (
+                          <button
+                            key={feature.id}
+                            type="button"
+                            className={`feature-card ${isActive ? 'feature-card-active' : ''}`}
+                            onClick={() => handleOpenFeature(feature)}
+                          >
+                            <div className="feature-card-top">
+                              <span
+                                className="feature-card-icon"
+                                style={{
+                                  color: feature.accent,
+                                  background: feature.accentBg,
+                                }}
+                              >
+                                <Icon size={20} />
+                              </span>
+                              <span className="feature-card-arrow" aria-hidden="true">
+                                <ArrowRightIcon size={15} />
+                              </span>
+                            </div>
+                            <div className="feature-card-body">
+                              <span className="feature-card-title">{feature.label}</span>
+                              <span className="feature-card-subtitle">{feature.subtitle}</span>
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
 
                   <div className="dashboard-grid">
                     <section className="content-panel">
@@ -652,12 +804,12 @@ function Dashboard() {
                           <h2>Ball-by-ball commentary</h2>
                         </div>
                         <div className="section-heading-actions">
-                          <span className="demo-label">Demo Data</span>
+                          <span className="demo-label">Simulated match data</span>
                           {match && (
                             <button
                               type="button"
                               className="btn-secondary"
-                              onClick={() => setActiveView('match-details')}
+                              onClick={() => handleOpenFeature(MATCH_FEATURES[0])}
                             >
                               Full Scorecard
                             </button>
@@ -711,7 +863,7 @@ function Dashboard() {
 
           <footer className="app-footer">
             <span>Krikbuzz Live · Match Centre</span>
-            <span>Demonstration match data from backend API — not an official live cricket feed.</span>
+            <span>Simulated match data — not an official live cricket feed.</span>
           </footer>
         </div>
       </main>
@@ -722,6 +874,7 @@ function Dashboard() {
 export default function App() {
   return (
     <AuthProvider>
+      <OpeningIntro />
       <Dashboard />
     </AuthProvider>
   );

@@ -1,0 +1,78 @@
+import {
+  ActivityIcon,
+  ChatIcon,
+  ScorecardIcon,
+  SparklesIcon,
+  TargetIcon,
+  TrophyIcon,
+} from '../components/Icons.jsx';
+
+export const MATCH_FEATURES = [
+  {
+    id: 'scorecard',
+    tab: 'scorecard',
+    scrollTarget: 'scorecard',
+    label: 'Scorecard',
+    subtitle: 'Full batting, bowling & fall of wickets',
+    icon: ScorecardIcon,
+    accent: '#4ade80',
+    accentBg: 'rgba(34, 197, 94, 0.14)',
+  },
+  {
+    id: 'ball-by-ball',
+    tab: 'commentary',
+    scrollTarget: 'commentary',
+    label: 'Ball-by-Ball',
+    subtitle: 'Live delivery timeline & commentary',
+    icon: ActivityIcon,
+    accent: '#38bdf8',
+    accentBg: 'rgba(56, 189, 248, 0.14)',
+  },
+  {
+    id: 'predictions',
+    tab: 'predictions',
+    scrollTarget: 'predictions',
+    label: 'Predictions',
+    subtitle: 'Forecast runs for the upcoming over',
+    icon: TargetIcon,
+    accent: '#fbbf24',
+    accentBg: 'rgba(245, 158, 11, 0.14)',
+  },
+  {
+    id: 'leaderboard',
+    tab: 'predictions',
+    scrollTarget: 'leaderboard',
+    label: 'Leaderboard',
+    subtitle: 'Track top fan rankings & points',
+    icon: TrophyIcon,
+    accent: '#f59e0b',
+    accentBg: 'rgba(217, 119, 6, 0.15)',
+  },
+  {
+    id: 'live-chat',
+    tab: 'chat',
+    scrollTarget: 'chat',
+    label: 'Live Chat',
+    subtitle: 'Real-time fan discussion room',
+    icon: ChatIcon,
+    accent: '#2dd4bf',
+    accentBg: 'rgba(20, 184, 166, 0.14)',
+  },
+  {
+    id: 'ask-ai',
+    tab: 'chat',
+    scrollTarget: 'ask-ai',
+    label: 'Ask Match AI',
+    subtitle: 'Grounded answers from match stats',
+    icon: SparklesIcon,
+    accent: '#a78bfa',
+    accentBg: 'rgba(139, 92, 246, 0.15)',
+  },
+];
+
+export const DEFAULT_FEATURE_FOR_TAB = {
+  scorecard: 'scorecard',
+  commentary: 'ball-by-ball',
+  predictions: 'predictions',
+  chat: 'live-chat',
+};

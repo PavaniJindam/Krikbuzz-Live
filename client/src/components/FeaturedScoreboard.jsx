@@ -1,4 +1,5 @@
 import {
+  formatMatchTitle,
   getTeamMeta,
   getDeliveryBadge,
   getMatchHeadline,
@@ -36,10 +37,10 @@ export default function FeaturedScoreboard({
           <span className={`status-pill status-pill-${match.status}`}>
             {match.status === 'live' && <span className="pulse-dot" />}
             {match.status === 'live'
-              ? 'LIVE DEMO'
+              ? 'LIVE'
               : match.status === 'completed'
-                ? 'FINAL • DEMO'
-                : 'UPCOMING • DEMO'}
+                ? 'FINAL'
+                : 'UPCOMING'}
           </span>
           <span className="meta-pill">T{match.overs_limit}</span>
           <span className="meta-pill">Innings {match.innings}</span>
@@ -50,7 +51,7 @@ export default function FeaturedScoreboard({
 
       <div className="hero-main">
         <div className="hero-teams-col">
-          <h2 className="hero-title">{match.title}</h2>
+          <h2 className="hero-title">{formatMatchTitle(match.title)}</h2>
 
           <div className="hero-matchup">
             <div className="team-chip">

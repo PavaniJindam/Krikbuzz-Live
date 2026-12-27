@@ -324,7 +324,10 @@ router.post('/:id/ask', authenticate, requireFan, async (req, res) => {
   const askService = req.app.locals.askService || defaultAskService;
 
   try {
-    const result = await askService.askMatch(matchId, question);
+    const result = await askService.askMatch(matchId, question, {
+      userId: req.user?.id,
+      history: Array.isArray(req.body?.history) ? req.body.history : undefined,
+    });
     if (result.error) {
       return res.status(result.status).json({ error: result.error });
     }
