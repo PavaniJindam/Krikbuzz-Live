@@ -51,7 +51,8 @@ const commentaryService = createCommentaryService({
 });
 const replayManager = createReplayManager({
   broadcastBallFn: wsHub.broadcastBall,
-  onBallCommittedFn: commentaryService.scheduleBallCommentary,
+  // Demo replay uses pre-saved commentary from server/data/demoCommentary.json
+  // and must never trigger Gemini LLM calls.
 });
 const chatRateLimiter = createChatRateLimiter();
 const chatModerationService = createChatModerationService();

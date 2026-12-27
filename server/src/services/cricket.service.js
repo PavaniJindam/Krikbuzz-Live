@@ -482,8 +482,25 @@ export async function resetMatchForNextCycle(matchId, dbPool = pool) {
   }
 }
 
-export async function simulateDelivery(matchId, delivery, dbPool = pool) {
+export async function getMatchReplayBalls(matchId, dbPool = pool) {
+  const result = await dbPool.query(
+    `SELECT seq, innings, over_num, ball_in_over, batter, bowler, runs_off_bat,
+            extras_type, extras_runs, total_runs, is_legal, is_wicket, wicket_type,
+            dismissed_batter
+     FROM balls
+     WHERE match_id = $1
+     ORDER BY seq ASC`,
+    [matchId]
+  );
+  return result.rows;
+}
+
+export async function simulateDelivery(matchId, delivery, dbPool = pool, options = {}) {
   const client = await dbPool.connect();
+  const initialCommentary =
+    typeof options?.aiCommentary === 'string' && options.aiCommentary.trim().length > 0
+      ? options.aiCommentary.trim()
+      : null;
 
   try {
     await client.query('BEGIN');
@@ -550,9 +567,10 @@ export async function simulateDelivery(matchId, delivery, dbPool = pool) {
         is_legal,
         is_wicket,
         wicket_type,
-        dismissed_batter
+        dismissed_batter,
+        ai_commentary
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
       RETURNING *`,
       [
         matchId,
@@ -570,6 +588,7 @@ export async function simulateDelivery(matchId, delivery, dbPool = pool) {
         delivery.is_wicket,
         delivery.wicket_type,
         delivery.dismissed_batter,
+        initialCommentary,
       ]
     );
 

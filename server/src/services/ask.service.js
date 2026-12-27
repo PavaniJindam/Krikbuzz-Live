@@ -2,6 +2,10 @@ import { GoogleGenAI } from '@google/genai';
 import pool from '../db/pool.js';
 import { formatMatch, formatOvers, calculateRunRate } from './cricket.service.js';
 import { getCurrentCycleBalls } from './prediction.service.js';
+import {
+  logLlmCall,
+  classifyLlmErrorOutcome,
+} from './llmLogger.js';
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -602,12 +606,23 @@ export function createAskService(options = {}) {
     }
 
     // 6. Ask Gemini to phrase the natural-language answer strictly from facts.
+    const llmStartedAt = nowFn();
     try {
       const prompt = buildAskPrompt(rawQuestion, facts);
       const rawText = await withTimeout(generateFn(prompt, { model, timeoutMs }), timeoutMs);
       const cleaned = typeof rawText === 'string' ? rawText.replace(/\s+/g, ' ').trim() : '';
+      const durationMs = nowFn() - llmStartedAt;
 
       if (!cleaned) {
+        logLlmCall({
+          purpose: 'ask',
+          outcome: 'empty',
+          matchId,
+          seq: asOfSeq,
+          model,
+          durationMs,
+          logger,
+        });
         const result = {
           answer: fallbackAnswer,
           asOfSeq,
@@ -617,6 +632,16 @@ export function createAskService(options = {}) {
         setCache(cacheKey, result);
         return { status: 200, ...result, cached: false };
       }
+
+      logLlmCall({
+        purpose: 'ask',
+        outcome: 'success',
+        matchId,
+        seq: asOfSeq,
+        model,
+        durationMs,
+        logger,
+      });
 
       const result = {
         answer: cleaned,
@@ -631,9 +656,16 @@ export function createAskService(options = {}) {
       if (rateLimited && rateLimitCooldownMs > 0) {
         rateLimitCooldownUntil = nowFn() + rateLimitCooldownMs;
       }
-      logger.error(
-        `Ask the Match AI failed for match #${matchId}${rateLimited ? ' [rate_limit]' : ''}: ${sanitizeErrorMessage(err)}`
-      );
+      logLlmCall({
+        purpose: 'ask',
+        outcome: classifyLlmErrorOutcome(err),
+        matchId,
+        seq: asOfSeq,
+        model,
+        durationMs: nowFn() - llmStartedAt,
+        detail: err,
+        logger,
+      });
 
       const result = {
         answer: fallbackAnswer,

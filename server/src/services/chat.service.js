@@ -1,5 +1,9 @@
 import { GoogleGenAI } from '@google/genai';
 import pool from '../db/pool.js';
+import {
+  logLlmCall,
+  classifyLlmErrorOutcome,
+} from './llmLogger.js';
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_MODERATION_TIMEOUT_MS = 4000;
@@ -188,7 +192,7 @@ export function createChatModerationService(options = {}) {
 
   let rateLimitCooldownUntil = 0;
 
-  async function moderateMessage(text) {
+  async function moderateMessage(text, meta = {}) {
     // 1. Fast deterministic check FIRST so clearly abusive text is always blocked
     //    (even if Gemini is down, rate-limited, or overly lenient).
     const localCheck = runDeterministicModeration(text);
@@ -201,15 +205,38 @@ export function createChatModerationService(options = {}) {
       return { allowed: true, reason: null, source: 'fallback_cooldown' };
     }
 
-    // 3. Call Gemini moderation with strict timeout and JSON parsing.
+    // 3. Call Gemini moderation with strict timeout, JSON parsing, and LLM logging.
+    const llmStartedAt = nowFn();
     try {
       const prompt = buildModerationPrompt(text);
       const rawText = await withTimeout(generateFn(prompt, { model, timeoutMs }), timeoutMs);
       const parsed = parseModerationJson(rawText);
+      const durationMs = nowFn() - llmStartedAt;
 
       if (!parsed) {
+        logLlmCall({
+          purpose: 'moderation',
+          outcome: 'empty',
+          matchId: meta?.matchId ?? null,
+          loopNum: meta?.loopNum ?? null,
+          seq: meta?.seq ?? null,
+          model,
+          durationMs,
+          logger,
+        });
         return { allowed: true, reason: null, source: 'fallback_unparseable' };
       }
+
+      logLlmCall({
+        purpose: 'moderation',
+        outcome: 'success',
+        matchId: meta?.matchId ?? null,
+        loopNum: meta?.loopNum ?? null,
+        seq: meta?.seq ?? null,
+        model,
+        durationMs,
+        logger,
+      });
 
       return {
         allowed: parsed.allowed,
@@ -221,9 +248,17 @@ export function createChatModerationService(options = {}) {
       if (rateLimited && rateLimitCooldownMs > 0) {
         rateLimitCooldownUntil = nowFn() + rateLimitCooldownMs;
       }
-      logger.error(
-        `Chat AI moderation failed${rateLimited ? ' [rate_limit]' : ''}: ${sanitizeErrorMessage(err)}`
-      );
+      logLlmCall({
+        purpose: 'moderation',
+        outcome: classifyLlmErrorOutcome(err),
+        matchId: meta?.matchId ?? null,
+        loopNum: meta?.loopNum ?? null,
+        seq: meta?.seq ?? null,
+        model,
+        durationMs: nowFn() - llmStartedAt,
+        detail: err,
+        logger,
+      });
       // Local check already verified message is not clearly abusive.
       return {
         allowed: true,

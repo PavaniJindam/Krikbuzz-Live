@@ -3,14 +3,16 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import {
   getMatchById,
+  getMatchReplayBalls,
   validateDeliveryInput,
   simulateDelivery,
   resetMatchForNextCycle,
 } from './cricket.service.js';
+import { buildFallbackCommentary } from './ai.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DEFAULT_DATASET_PATH = path.resolve(__dirname, '../db/demo-match-t20.json');
+const DEFAULT_DATASET_PATH = path.resolve(__dirname, '../../data/demoCommentary.json');
 
 const DEFAULT_INTERVAL_MS = 2000;
 const MIN_INTERVAL_MS = 50;
@@ -18,17 +20,148 @@ const MAX_INTERVAL_MS = 3000;
 
 let cachedDatasetBalls = null;
 
-function loadDefaultDatasetBalls() {
-  if (cachedDatasetBalls) {
+export function loadDemoCommentaryDataset(datasetPath = DEFAULT_DATASET_PATH) {
+  if (datasetPath === DEFAULT_DATASET_PATH && cachedDatasetBalls) {
     return cachedDatasetBalls;
   }
-  const raw = fs.readFileSync(DEFAULT_DATASET_PATH, 'utf8');
+  const raw = fs.readFileSync(datasetPath, 'utf8');
   const parsed = JSON.parse(raw);
-  if (!parsed || !Array.isArray(parsed.balls) || parsed.balls.length === 0) {
-    throw new Error('Demo match dataset is missing a valid balls array.');
+  const rawList = Array.isArray(parsed?.deliveries)
+    ? parsed.deliveries
+    : Array.isArray(parsed?.balls)
+      ? parsed.balls
+      : null;
+  if (!rawList || rawList.length === 0) {
+    throw new Error('Demo commentary dataset is missing a valid deliveries array.');
   }
-  cachedDatasetBalls = [...parsed.balls].sort((a, b) => a.seq - b.seq);
-  return cachedDatasetBalls;
+  const sorted = [...rawList].sort(
+    (a, b) => (a.index ?? a.demo_seq ?? a.seq ?? 0) - (b.index ?? b.demo_seq ?? b.seq ?? 0)
+  );
+  if (datasetPath === DEFAULT_DATASET_PATH) {
+    cachedDatasetBalls = sorted;
+  }
+  return sorted;
+}
+
+export function resolveDemoCommentary(rawDelivery) {
+  const saved =
+    typeof rawDelivery?.commentary === 'string'
+      ? rawDelivery.commentary.trim()
+      : typeof rawDelivery?.ai_commentary === 'string'
+        ? rawDelivery.ai_commentary.trim()
+        : '';
+  if (saved.length > 0) {
+    return saved;
+  }
+  return buildFallbackCommentary(rawDelivery);
+}
+
+function isSameDeliveryFacts(dbBall, dsBall) {
+  return (
+    Number(dbBall.innings) === Number(dsBall.innings) &&
+    Number(dbBall.over_num) === Number(dsBall.over_num) &&
+    Number(dbBall.ball_in_over) === Number(dsBall.ball_in_over) &&
+    String(dbBall.batter || '').trim() === String(dsBall.batter || '').trim() &&
+    String(dbBall.bowler || '').trim() === String(dsBall.bowler || '').trim() &&
+    Number(dbBall.runs_off_bat ?? 0) === Number(dsBall.runs_off_bat ?? 0) &&
+    (dbBall.extras_type ?? null) === (dsBall.extras_type ?? null) &&
+    Number(dbBall.extras_runs ?? 0) === Number(dsBall.extras_runs ?? 0) &&
+    Boolean(dbBall.is_wicket) === Boolean(dsBall.is_wicket) &&
+    (dbBall.wicket_type ?? null) === (dsBall.wicket_type ?? null) &&
+    (dbBall.dismissed_batter ?? null) === (dsBall.dismissed_batter ?? null)
+  );
+}
+
+/**
+ * Determine the exact next delivery index and loop_num from persisted DB state
+ * and the authoritative demo dataset. Handles mid-loop restarts safely without
+ * resetting innings, skipping, or repeating deliveries.
+ */
+export function resolveReplayResumePoint(match, allBalls, datasetBalls) {
+  const total = datasetBalls.length;
+
+  // Fallback if caller did not supply persisted ball history.
+  if (!Array.isArray(allBalls)) {
+    if (match.status === 'completed') {
+      return {
+        nextIndex: 0,
+        loopNum: Math.floor((match.last_seq || 0) / total) + 1,
+        needsReset: true,
+      };
+    }
+    return {
+      nextIndex: (match.last_seq || 0) % total,
+      loopNum: Math.floor((match.last_seq || 0) / total) + 1,
+      needsReset: false,
+    };
+  }
+
+  let cycleTransitions = 0;
+  let cycleStartIdx = 0;
+  for (let i = 1; i < allBalls.length; i += 1) {
+    if (Number(allBalls[i - 1].innings) === 2 && Number(allBalls[i].innings) === 1) {
+      cycleTransitions += 1;
+      cycleStartIdx = i;
+    }
+  }
+
+  if (match.status === 'completed') {
+    return {
+      nextIndex: 0,
+      loopNum: allBalls.length === 0 ? 1 : cycleTransitions + 2,
+      needsReset: true,
+    };
+  }
+
+  if (allBalls.length === 0) {
+    return { nextIndex: 0, loopNum: 1, needsReset: false };
+  }
+
+  const lastBall = allBalls[allBalls.length - 1];
+  const atFreshInnings1Start =
+    Number(match.innings) === 1 &&
+    Number(match.runs) === 0 &&
+    Number(match.wickets) === 0 &&
+    Number(match.legal_balls) === 0;
+
+  if (atFreshInnings1Start && Number(lastBall.innings) === 2) {
+    // Previous cycle completed and scoring state was already reset.
+    return {
+      nextIndex: 0,
+      loopNum: cycleTransitions + 2,
+      needsReset: false,
+    };
+  }
+
+  const cycleBalls = allBalls.slice(cycleStartIdx);
+  const loopNum = cycleTransitions + 1;
+
+  // Match the latest persisted demo delivery in this cycle against the dataset.
+  for (let c = cycleBalls.length - 1; c >= 0; c -= 1) {
+    const dbBall = cycleBalls[c];
+    const matchIdx = datasetBalls.findIndex((dsBall) => isSameDeliveryFacts(dbBall, dsBall));
+    if (matchIdx !== -1) {
+      const nextIndex = matchIdx + 1;
+      if (nextIndex >= total) {
+        return {
+          nextIndex: 0,
+          loopNum: loopNum + 1,
+          needsReset: true,
+        };
+      }
+      return {
+        nextIndex,
+        loopNum,
+        needsReset: false,
+      };
+    }
+  }
+
+  return {
+    nextIndex: cycleBalls.length % total,
+    loopNum,
+    needsReset: false,
+  };
 }
 
 export function resolveIntervalMs(rawInterval) {
@@ -60,7 +193,8 @@ function serializeJob(job) {
     status: job.status,
     intervalMs: job.intervalMs,
     loop: true,
-    cycle: job.cycle,
+    cycle: job.loopNum,
+    loop_num: job.loopNum,
     nextIndex: job.nextIndex,
     totalDeliveries: job.totalDeliveries,
     processedCount: job.processedCount,
@@ -73,11 +207,19 @@ function serializeJob(job) {
 
 export function createReplayManager(options = {}) {
   const getMatchByIdFn = options.getMatchByIdFn || getMatchById;
-  const simulateDeliveryFn = options.simulateDeliveryFn || simulateDelivery;
+  const getMatchReplayBallsFn =
+    options.getMatchReplayBallsFn !== undefined
+      ? options.getMatchReplayBallsFn
+      : options.getMatchByIdFn
+        ? null
+        : getMatchReplayBalls;
+  const simulateDeliveryFn =
+    options.simulateDeliveryFn ||
+    ((matchId, delivery, meta) => simulateDelivery(matchId, delivery, undefined, meta));
   const resetMatchForNextCycleFn = options.resetMatchForNextCycleFn || resetMatchForNextCycle;
   const broadcastBallFn = options.broadcastBallFn || null;
   const onBallCommittedFn = options.onBallCommittedFn || null;
-  const getDatasetBallsFn = options.getDatasetBallsFn || loadDefaultDatasetBalls;
+  const getDatasetBallsFn = options.getDatasetBallsFn || loadDemoCommentaryDataset;
 
   // Map<matchId, job>
   const jobs = new Map();
@@ -111,7 +253,7 @@ export function createReplayManager(options = {}) {
     }
 
     job.nextIndex = 0;
-    job.cycle += 1;
+    job.loopNum += 1;
     job.lastSeq = resetResult.match?.last_seq ?? job.lastSeq;
     job.lastError = null;
     job.updatedAt = new Date().toISOString();
@@ -154,7 +296,12 @@ export function createReplayManager(options = {}) {
         return;
       }
 
-      const result = await simulateDeliveryFn(job.matchId, delivery);
+      const commentary = resolveDemoCommentary(rawDelivery);
+      const result = await simulateDeliveryFn(job.matchId, delivery, {
+        aiCommentary: commentary,
+        loopNum: job.loopNum,
+        source: 'demo_replay',
+      });
 
       if (result.error) {
         if (result.status === 409) {
@@ -172,18 +319,28 @@ export function createReplayManager(options = {}) {
         return;
       }
 
+      // Ensure the saved/deterministic commentary is attached without ever calling an LLM.
+      const committedBall =
+        typeof result.ball.ai_commentary === 'string' && result.ball.ai_commentary.trim().length > 0
+          ? result.ball
+          : { ...result.ball, ai_commentary: commentary };
+
+      const currentLoopNum = job.loopNum;
       job.nextIndex += 1;
       job.processedCount += 1;
-      job.lastSeq = result.ball.seq;
+      job.lastSeq = committedBall.seq;
       job.updatedAt = new Date().toISOString();
 
       if (typeof broadcastBallFn === 'function') {
-        broadcastBallFn(job.matchId, result.ball, result.match);
+        broadcastBallFn(job.matchId, committedBall, result.match);
       }
 
       if (typeof onBallCommittedFn === 'function') {
         try {
-          onBallCommittedFn(job.matchId, result.ball);
+          onBallCommittedFn(job.matchId, committedBall, {
+            source: 'demo_replay',
+            loopNum: currentLoopNum,
+          });
         } catch (hookErr) {
           console.error(`Replay hook error for match #${job.matchId}:`, hookErr.message);
         }
@@ -228,29 +385,29 @@ export function createReplayManager(options = {}) {
     }
 
     const balls = getDatasetBallsFn();
-    let startIndex = 0;
+    const persistedBalls =
+      typeof getMatchReplayBallsFn === 'function'
+        ? await getMatchReplayBallsFn(matchId)
+        : null;
 
-    if (match.status === 'completed') {
+    const resumePoint = resolveReplayResumePoint(match, persistedBalls, balls);
+    if (resumePoint.needsReset) {
       const resetResult = await resetMatchForNextCycleFn(matchId);
       if (resetResult.error) {
         return { status: resetResult.status, error: resetResult.error };
       }
       match = resetResult.match;
-      startIndex = 0;
-    } else {
-      startIndex = match.last_seq % balls.length;
     }
 
-    const cycle = Math.floor(match.last_seq / balls.length) + 1;
     const now = new Date().toISOString();
     const job = {
       matchId,
       status: 'running',
       intervalMs,
       balls,
-      cycle,
+      loopNum: resumePoint.loopNum,
       totalDeliveries: balls.length,
-      nextIndex: startIndex,
+      nextIndex: resumePoint.nextIndex,
       processedCount: 0,
       lastSeq: match.last_seq,
       lastError: null,

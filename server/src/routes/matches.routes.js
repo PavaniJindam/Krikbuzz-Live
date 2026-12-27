@@ -123,7 +123,9 @@ router.post('/:id/simulate', authenticate, requireAdmin, async (req, res) => {
       req.app.locals.broadcastBall(matchId, result.ball, result.match);
     }
     if (typeof req.app.locals.scheduleBallCommentary === 'function') {
-      req.app.locals.scheduleBallCommentary(matchId, result.ball);
+      req.app.locals.scheduleBallCommentary(matchId, result.ball, {
+        source: 'admin_simulate',
+      });
     }
     return res.status(201).json({
       ball: result.ball,
@@ -283,7 +285,7 @@ router.post('/:id/chat', authenticate, requireFan, async (req, res) => {
   const createChatFn = req.app.locals.createChatMessage || createChatMessage;
 
   try {
-    const moderation = await moderationService.moderateMessage(text);
+    const moderation = await moderationService.moderateMessage(text, { matchId });
     const result = await createChatFn(matchId, req.user.id, text, moderation);
 
     if (result.status === 404) {

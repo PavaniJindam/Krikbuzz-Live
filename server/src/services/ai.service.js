@@ -4,6 +4,12 @@ import {
   saveBallCommentary,
   getBallsMissingCommentary,
 } from './cricket.service.js';
+import {
+  logLlmCall,
+  sanitizeLlmError,
+  isLlmRateLimitError,
+  classifyLlmErrorOutcome,
+} from './llmLogger.js';
 
 const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -211,6 +217,13 @@ export function createCommentaryService(options = {}) {
   const model = options.model || process.env.GEMINI_MODEL || DEFAULT_MODEL;
   const logger = options.logger || console;
   const nowFn = options.nowFn || (() => Date.now());
+  const isDemoMatchFn =
+    options.isDemoMatchFn ||
+    ((matchId) => {
+      const envDemoId = Number(process.env.DEMO_MATCH_ID);
+      const demoId = Number.isSafeInteger(envDemoId) && envDemoId > 0 ? envDemoId : 1;
+      return Number(matchId) === demoId;
+    });
 
   // Prevents duplicate concurrent AI calls for identical deliveries in-flight.
   const inFlightKeys = new Set();
@@ -230,9 +243,17 @@ export function createCommentaryService(options = {}) {
     return { status: 'fallback', reason, commentary: fallbackText, saved: Boolean(saved) };
   }
 
-  async function processBallCommentary(matchId, ball) {
+  async function processBallCommentary(matchId, ball, meta = {}) {
     if (!ball || !Number.isInteger(ball.seq)) {
       return { status: 'skipped', reason: 'invalid_ball' };
+    }
+
+    const source = meta?.source || 'auto';
+    const loopNum = meta?.loopNum ?? ball.loop_num ?? null;
+
+    // Demo replay balls must NEVER call, schedule, queue, retry, or backfill Gemini.
+    if (source === 'demo_replay') {
+      return { status: 'skipped', reason: 'demo_replay_no_llm' };
     }
 
     const fallbackText = buildFallbackCommentary(ball);
@@ -251,6 +272,7 @@ export function createCommentaryService(options = {}) {
 
     inFlightKeys.add(deliveryKey);
 
+    let llmStartedAt = null;
     try {
       // 1. Reuse existing non-fallback AI commentary when looping replay repeats a delivery.
       const existing = await findExistingFn(matchId, ball);
@@ -281,9 +303,10 @@ export function createCommentaryService(options = {}) {
         return await persistFallback(matchId, ball, 'concurrency_limit');
       }
 
-      // 4. Generate new commentary from Gemini with strict timeout.
+      // 4. Generate new commentary from Gemini with strict timeout and structured LLM logging.
       activeRequests += 1;
       let rawText = null;
+      llmStartedAt = nowFn();
       try {
         const prompt = buildCommentaryPrompt(ball);
         rawText = await withTimeout(generateFn(prompt, { model, timeoutMs }), timeoutMs);
@@ -292,9 +315,31 @@ export function createCommentaryService(options = {}) {
       }
 
       const commentary = cleanCommentaryText(rawText);
+      const durationMs = nowFn() - llmStartedAt;
       if (!commentary) {
+        logLlmCall({
+          purpose: 'commentary',
+          outcome: 'empty',
+          matchId,
+          loopNum,
+          seq: ball.seq,
+          model,
+          durationMs,
+          logger,
+        });
         return await persistFallback(matchId, ball, 'empty_or_unconfigured');
       }
+
+      logLlmCall({
+        purpose: 'commentary',
+        outcome: 'success',
+        matchId,
+        loopNum,
+        seq: ball.seq,
+        model,
+        durationMs,
+        logger,
+      });
 
       // 5. Save real AI commentary (allowed to replace an existing fallback, never another AI line).
       const saved = await saveFn(matchId, ball.seq, commentary, {
@@ -307,17 +352,32 @@ export function createCommentaryService(options = {}) {
 
       return { status: 'generated', commentary, replacedFallback: currentText === fallbackText };
     } catch (err) {
-      const rateLimited = isRateLimitError(err);
+      const rateLimited = isLlmRateLimitError(err);
       if (rateLimited && rateLimitCooldownMs > 0) {
         rateLimitCooldownUntil = nowFn() + rateLimitCooldownMs;
       }
 
       const code = err?.status || err?.code || '';
-      logger.error(
-        `AI commentary failed for match #${matchId} seq #${ball.seq}` +
-          `${rateLimited ? ' [rate_limit]' : code ? ` [${code}]` : ''}: ` +
-          sanitizeErrorMessage(err)
-      );
+      const outcome = classifyLlmErrorOutcome(err);
+      if (llmStartedAt !== null) {
+        logLlmCall({
+          purpose: 'commentary',
+          outcome,
+          matchId,
+          loopNum,
+          seq: ball.seq,
+          model,
+          durationMs: nowFn() - llmStartedAt,
+          detail: err,
+          logger,
+        });
+      } else {
+        logger.error(
+          `AI commentary failed for match #${matchId} seq #${ball.seq}` +
+            `${rateLimited ? ' [rate_limit]' : code ? ` [${code}]` : ''}: ` +
+            sanitizeLlmError(err)
+        );
+      }
 
       // Save deterministic fallback so every ball still has commentary.
       try {
@@ -328,7 +388,7 @@ export function createCommentaryService(options = {}) {
         );
       } catch (saveErr) {
         logger.error(
-          `Fallback commentary save failed for match #${matchId} seq #${ball.seq}: ${sanitizeErrorMessage(saveErr)}`
+          `Fallback commentary save failed for match #${matchId} seq #${ball.seq}: ${sanitizeLlmError(saveErr)}`
         );
         return { status: 'failed', reason: rateLimited ? 'rate_limit' : 'api_error' };
       }
@@ -337,10 +397,13 @@ export function createCommentaryService(options = {}) {
     }
   }
 
-  function scheduleBallCommentary(matchId, ball) {
+  function scheduleBallCommentary(matchId, ball, meta = {}) {
+    if (meta?.source === 'demo_replay') {
+      return;
+    }
     // Detach asynchronously so ball persistence & WS broadcasting are never delayed.
     setImmediate(() => {
-      processBallCommentary(matchId, ball).catch((err) => {
+      processBallCommentary(matchId, ball, meta).catch((err) => {
         logger.error(
           `Unexpected AI commentary error for match #${matchId} seq #${ball?.seq}: ${sanitizeErrorMessage(err)}`
         );
@@ -360,8 +423,11 @@ export function createCommentaryService(options = {}) {
     };
 
     // Sequential backfill respects rate limits and concurrency cap safely.
+    // Never call Gemini to backfill demo match balls — use deterministic fallback only.
     for (const ball of balls) {
-      const result = await processBallCommentary(ball.match_id, ball);
+      const result = isDemoMatchFn(ball.match_id)
+        ? await persistFallback(ball.match_id, ball, 'demo_match_no_llm')
+        : await processBallCommentary(ball.match_id, ball, { source: 'backfill' });
       if (result.status in summary) {
         summary[result.status] += 1;
       }
